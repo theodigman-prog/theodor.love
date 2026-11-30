@@ -8,72 +8,50 @@
 <style>
   * { box-sizing:border-box; margin:0; }
   html,body { height:100%; background:#000; overflow:hidden; }
-
   video {
     position:fixed; inset:0; width:100%; height:100%;
     object-fit:contain; display:block; background:#000;
   }
   body.done video { display:none; }          /* after the film: nothing but black */
-
-  /* only shown when the browser refuses to start a video with sound by itself */
-  #start {
-    position:fixed; inset:0; display:none; place-items:end center;
-    padding:0 24px max(48px, env(safe-area-inset-bottom));
-    background:transparent; border:0; cursor:pointer;
-    font:600 16px/1 ui-sans-serif, -apple-system, "Helvetica Neue", Arial, sans-serif;
-    color:#f3e6e8;
-  }
-  body.waiting #start { display:grid; }
-  #start span {
-    background:rgba(22,12,15,.82); border:1px solid rgba(243,230,232,.35);
-    border-radius:8px; padding:15px 20px;
-  }
-  #start:focus-visible span { outline:2px solid #e5485f; outline-offset:3px; }
 </style>
 </head>
 <body>
 <video id="film" playsinline preload="auto"></video>
-<button id="start" type="button"><span id="startLabel">Click to play</span></button>
 
 <script>
 (function () {
   var film = document.getElementById('film');
-  var startBtn = document.getElementById('start');
-  var body = document.body;
 
   // wide screens get the horizontal cut, phones held upright get the vertical one
   var kind = window.matchMedia('(min-aspect-ratio: 1/1)').matches ? 'wide' : 'tall';
   film.poster = 'poster-' + kind + '.jpg';
   film.src = 'intro-' + kind + '.mp4';
-  film.muted = false;                         // sound is always on
   film.volume = 1;
 
-  if (window.matchMedia('(hover: none)').matches) {
-    document.getElementById('startLabel').textContent = 'Tap to play';
+  // Browsers that refuse sound before the visitor has touched the page get the
+  // film silent straight away; the first touch, click or key press turns sound on.
+  function soundOnFirstTouch() {
+    var events = ['pointerdown', 'touchend', 'keydown', 'click'];
+    function on() {
+      film.muted = false;
+      if (film.paused && !film.ended) film.play().catch(function () {});
+      events.forEach(function (e) { window.removeEventListener(e, on, true); });
+    }
+    events.forEach(function (e) { window.addEventListener(e, on, true); });
   }
 
-  function wait() {                           // browser wants a tap before sound may play
-    body.classList.add('waiting');
-    startBtn.focus({ preventScroll: true });
+  film.addEventListener('ended', function () { document.body.classList.add('done'); });
+  film.addEventListener('error', function () { document.body.classList.add('done'); });
+
+  film.muted = false;                         // always try with sound first
+  var p = film.play();
+  if (p && p.catch) {
+    p.catch(function () {
+      film.muted = true;
+      soundOnFirstTouch();
+      film.play().catch(function () {});
+    });
   }
-
-  function play() {
-    body.classList.remove('waiting');
-    film.muted = false;
-    film.currentTime = 0;
-    var p = film.play();
-    if (p && p.catch) p.catch(wait);
-  }
-
-  function end() { body.classList.remove('waiting'); body.classList.add('done'); }
-
-  startBtn.addEventListener('click', play);
-  film.addEventListener('ended', end);
-  film.addEventListener('error', end);
-
-  // the film has a fast zoom and a flash, so it waits for a tap if motion is reduced
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) wait();
-  else play();
 })();
 </script>
 </body>
