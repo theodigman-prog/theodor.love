@@ -8,24 +8,51 @@
 <meta name="theme-color" content="#000000">
 <link rel="icon" href="/favicon.ico?v=2" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
-<link rel="preload" as="image" href="cover.jpg">
+<link rel="preload" as="image" href="cover.jpg?v=dig">
+<link rel="preload" as="image" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fira+Sans:ital,wght@0,400;0,600;1,700&display=swap" rel="stylesheet">
 <style>
+  :root {
+    /* everything below the cover is drawn in the cover's own colours */
+    --sky:#b3d5e8; --paper:#dbeaf4; --slate:#406085; --ink:#1d2f4c; --red:#e20f2c;
+    --frost:#eaf3fa; --mist:#93abc2;
+    --sans:"Fira Sans","Trebuchet MS","Segoe UI",system-ui,sans-serif;
+  }
   * { box-sizing:border-box; margin:0; }
   html,body { height:100%; background:#000; overflow:hidden; }
   body {
     display:grid; place-items:center;
-    perspective:1100px;
-    touch-action:none;               /* dragging a finger tilts the cover instead of scrolling */
+    font-family:var(--sans); color:var(--frost);
     -webkit-user-select:none; user-select:none;
     -webkit-tap-highlight-color:transparent;
   }
-  #cover {
+  /* closed: dragging a finger tilts the cover instead of scrolling */
+  body:not(.open) { touch-action:none; }
+  button, input, textarea { font:inherit; color:inherit; }
+
+  /* stage: holds sleeve + record; once the record is out it re-centres and shrinks to fit */
+  #stage {
     position:relative;
     width:min(74vmin, 620px); aspect-ratio:1/1;
+    perspective:1100px;
+    transform:translateX(var(--shift,0px)) scale(var(--fit,1));
+    transition:transform .9s cubic-bezier(.22,.8,.2,1);
+  }
+  /* sleeve: the part that tilts; the record rides inside it so it never peeks out */
+  #sleeve {
+    position:absolute; inset:0;
     transform:rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));
     will-change:transform;
-    box-shadow:0 30px 80px rgba(0,0,0,.6);
   }
+
+  #cover {
+    position:absolute; inset:0; z-index:1;
+    display:block; padding:0; border:0; background:none; cursor:pointer;
+    box-shadow:0 30px 80px rgba(0,0,0,.6), 6px 0 18px rgba(0,0,0,.35);
+  }
+  #cover:focus-visible { outline:2px solid #fff; outline-offset:6px; }
   #cover img {
     display:block; width:100%; height:100%; object-fit:cover;
     -webkit-user-drag:none; pointer-events:none;
@@ -35,24 +62,355 @@
     content:""; position:absolute; inset:0; pointer-events:none;
     background:radial-gradient(circle at var(--gx,50%) var(--gy,50%), rgba(255,255,255,.22), rgba(255,255,255,0) 55%);
     mix-blend-mode:soft-light;
+    transition:opacity .5s;
+  }
+  body.open #cover::after { opacity:0; }
+
+  /* record: 94% of the sleeve, parked dead centre behind it */
+  #disc {
+    position:absolute; top:3%; left:3%; width:94%; height:94%;
+    border-radius:50%; overflow:hidden; cursor:pointer;
+    touch-action:none;               /* a finger slides across the tracks instead of scrolling */
+    transition:transform .95s cubic-bezier(.22,.8,.2,1);
+  }
+  /* out: 55% of the record shows past the sleeve's right edge (55% + the 3% inset) */
+  body.open #disc { transform:translateX(58.2%); transition-delay:.12s; }
+  /* the record itself takes every press (the script works out the track), so nothing inside can start a drag */
+  #disc svg { display:block; width:100%; height:100%; pointer-events:none; }
+  #disc .grooves, #disc .sheen { position:absolute; inset:0; border-radius:50%; pointer-events:none; }
+  #disc .grooves {
+    background:repeating-radial-gradient(circle at 50% 50%,
+      rgba(255,255,255,.07) 0, rgba(255,255,255,.07) .7px,
+      rgba(0,10,60,.10) .7px, rgba(0,10,60,.10) 2.6px);
+    -webkit-mask:radial-gradient(circle at 50% 50%, transparent 0 19.5%, #000 19.8% 48.6%, transparent 48.9%);
+            mask:radial-gradient(circle at 50% 50%, transparent 0 19.5%, #000 19.8% 48.6%, transparent 48.9%);
+  }
+  #disc .sheen {
+    background:conic-gradient(from 20deg,
+      rgba(255,255,255,0) 0deg, rgba(255,255,255,.30) 28deg, rgba(255,255,255,0) 62deg,
+      rgba(255,255,255,0) 180deg, rgba(255,255,255,.20) 208deg, rgba(255,255,255,0) 242deg,
+      rgba(255,255,255,0) 360deg);
+    mix-blend-mode:soft-light;
+    -webkit-mask:radial-gradient(circle at 50% 50%, transparent 0 19.5%, #000 19.8%);
+            mask:radial-gradient(circle at 50% 50%, transparent 0 19.5%, #000 19.8%);
+  }
+  /* tracks: one ring of grooves per song, lit while it is under the pointer */
+  .band { fill:none; stroke:#fff; stroke-opacity:0; outline:none; transition:stroke-opacity .12s; }
+  .band.on { stroke-opacity:.26; }
+  .gap  { fill:none; stroke:#04104e; stroke-opacity:.5; }
+  .edge { fill:none; stroke:#fff; stroke-opacity:.2; }
+
+  /* under the album: which track is under the pointer */
+  #tray {
+    position:fixed; left:var(--sx,24px); top:var(--sy,80%); width:var(--sw,300px);
+    display:flex; align-items:center; min-height:44px;
+    opacity:0; visibility:hidden; transform:translateY(8px);
+    transition:opacity .3s, transform .3s, visibility 0s .3s;
+  }
+  body.open #tray {
+    opacity:1; visibility:visible; transform:none;
+    transition:opacity .5s .5s, transform .5s .5s, visibility 0s;
+  }
+  #cap { min-width:0; font-size:17px; line-height:1.3; color:var(--mist); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #cap b { font-weight:600; color:var(--frost); }
+  #cap .n { display:inline-block; min-width:20px; font-variant-numeric:tabular-nums; }
+  #cap .w { margin-left:10px; font-size:14px; }
+
+  /* notepad: one sheet per track, slides up over everything */
+  #pad {
+    position:fixed; inset:0; z-index:5;
+    background:var(--paper); color:var(--ink);
+    transform:translateY(100%); visibility:hidden;
+    transition:transform .5s cubic-bezier(.22,.8,.2,1), visibility 0s .5s;
+  }
+  body.pad #pad { transform:none; visibility:visible; transition:transform .5s cubic-bezier(.22,.8,.2,1), visibility 0s; }
+  #pad .col {
+    display:flex; flex-direction:column; height:100%;
+    max-width:720px; margin:0 auto;
+    padding:max(20px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+  }
+  #pad .bar { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:44px; }
+  #pad .txt {
+    border:0; background:none; padding:10px 0; cursor:pointer;
+    font-weight:600; font-size:16px; color:var(--slate);
+  }
+  #pad .txt:hover { color:var(--ink); }
+  #pad :focus-visible { outline:2px solid var(--slate); outline-offset:3px; border-radius:3px; }
+  #num { margin-top:18px; font-size:15px; color:var(--slate); }
+  #title {
+    margin-top:2px; padding:4px 0 10px;
+    font-weight:700; font-style:italic; font-size:clamp(30px, 6vw, 44px); line-height:1.15; color:var(--slate);
+    overflow-wrap:anywhere;
+  }
+  #title.blank { color:rgba(64,96,133,.5); }
+  /* ruled paper with the cover's red as the margin line; read-only, but the words can be selected and copied */
+  #note {
+    flex:1; min-height:0; margin-top:10px; overflow-y:auto; overscroll-behavior:contain;
+    border-left:2px solid var(--red);
+    padding:0 4px 0 18px;
+    font-size:18px; line-height:32px; color:var(--ink);
+    white-space:pre-wrap; overflow-wrap:anywhere;
+    -webkit-user-select:text; user-select:text;
+    background:linear-gradient(transparent 31px, rgba(64,96,133,.2) 31px) 0 0 / 100% 32px local;
+  }
+  #note.blank { color:rgba(64,96,133,.6); }
+  #note:focus-visible { outline:none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    #stage, #disc, #tray, #pad { transition-duration:.01s !important; transition-delay:0s !important; }
   }
 </style>
 </head>
 <body>
-<div id="cover">
-  <img src="cover.jpg" width="1600" height="1600" alt="Theodor, album cover" decoding="async" fetchpriority="high">
+<div id="stage">
+  <div id="sleeve">
+    <div id="disc">
+      <svg viewBox="0 0 1000 1000" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="blue" cx="50%" cy="50%" r="50%">
+            <stop offset="0"    stop-color="#2f66f2"/>
+            <stop offset=".55"  stop-color="#1f50e2"/>
+            <stop offset=".93"  stop-color="#1a45d2"/>
+            <stop offset=".975" stop-color="#4a7dff"/>
+            <stop offset="1"    stop-color="#2a5ae6"/>
+          </radialGradient>
+          <!-- black marbling: stretched noise, thresholded into wisps -->
+          <filter id="marble" x="0" y="0" width="100%" height="100%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.0045 0.017" numOctaves="4" seed="11"/>
+            <feColorMatrix values="0 0 0 0 0  0 0 0 0 .02  0 0 0 0 .08  7 0 0 0 -4.05"/>
+            <feGaussianBlur stdDeviation="1.6"/>
+          </filter>
+          <radialGradient id="where" cx="46%" cy="78%" r="60%">
+            <stop offset="0"   stop-color="#fff"/>
+            <stop offset=".55" stop-color="#777"/>
+            <stop offset="1"   stop-color="#000"/>
+          </radialGradient>
+          <mask id="wisps"><rect width="1000" height="1000" fill="url(#where)"/></mask>
+          <clipPath id="round"><circle cx="500" cy="500" r="499"/></clipPath>
+          <clipPath id="label"><circle cx="500" cy="500" r="163"/></clipPath>
+        </defs>
+
+        <circle cx="500" cy="500" r="499" fill="url(#blue)"/>
+        <g clip-path="url(#round)" mask="url(#wisps)" opacity=".62">
+          <rect width="1000" height="1000" filter="url(#marble)" transform="rotate(-24 500 500)"/>
+        </g>
+
+        <!-- one ring per track, drawn from the song list by the script -->
+        <g id="bands"></g>
+
+        <!-- smooth run-out ring, then the label -->
+        <circle cx="500" cy="500" r="196" fill="#2458e6"/>
+        <circle cx="500" cy="500" r="196" fill="none" stroke="#06145a" stroke-opacity=".3" stroke-width="2"/>
+        <circle cx="500" cy="500" r="165" fill="#050505"/>
+        <image href="apple-touch-icon.png" x="352" y="376" width="296" height="296" clip-path="url(#label)" preserveAspectRatio="xMidYMid slice" aria-hidden="true"/>
+        <circle cx="500" cy="500" r="164" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="2"/>
+        <circle cx="500" cy="500" r="10" fill="#000"/>
+      </svg>
+      <div class="grooves"></div>
+      <div class="sheen"></div>
+    </div>
+
+    <button id="cover" type="button" aria-expanded="false" aria-controls="disc" aria-label="Theodor, album cover. Slide the record out">
+      <img src="cover.jpg?v=dig" width="1600" height="1600" alt="" decoding="async" fetchpriority="high">
+    </button>
+  </div>
 </div>
+
+<div id="tray">
+  <p id="cap" aria-live="polite"></p>
+</div>
+
+<section id="pad" role="dialog" aria-modal="true" aria-label="Track notepad">
+  <div class="col">
+    <div class="bar">
+      <button id="back" class="txt" type="button">&larr; Record</button>
+    </div>
+    <p id="num"></p>
+    <h1 id="title"></h1>
+    <div id="note" tabindex="0" aria-label="Notes for this track"></div>
+  </div>
+</section>
 
 <script>
 (function () {
-  var cover = document.getElementById('cover');
+  var $ = function (id) { return document.getElementById(id); };
+  var stage = $('stage'), sleeve = $('sleeve'), cover = $('cover'), disc = $('disc');
+  var bandsG = $('bands'), tray = $('tray'), cap = $('cap');
+  var pad = $('pad'), back = $('back'), num = $('num'), title = $('title'), note = $('note');
+
   var MAX = 14;                                  // degrees of tilt at the screen edge
+  var OUT = 0.55 * 0.94;                         // how far the record sticks out, in sleeve widths
+  var R_OUT = 484, R_IN = 200;                   // where the grooves start and stop, on the record's 0-500 radius
+  var TRACKS = 5;                                // the record always has five tracks
   var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var open = false;
   var tx = 0, ty = 0;                            // target, -1..1
   var x = 0, y = 0;                              // current, eased toward target
   var lastInput = 0;
 
+  /* ---------- tracks: read from tracks.json in the repo, nobody can change them from the page ---------- */
+  var songs = [];
+  for (var i0 = 0; i0 < TRACKS; i0++) songs.push({ title: '', note: '' });
+  var current = -1;                              // track open in the notepad
+  var pushed = false;                            // did we add the history entry for the open notepad?
+  var active = -1;                               // track lit on the record
+
+  function words(s) { s = s.trim(); return s ? s.split(/\s+/).length : 0; }
+  function name(s) { return s.title || 'Untitled track'; }
+  function clean(v) { return typeof v === 'string' ? v : ''; }
+
+  /* ---------- the record's rings ---------- */
+  function ring(cls, r, width) {
+    var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    c.setAttribute('class', cls);
+    c.setAttribute('cx', 500); c.setAttribute('cy', 500);
+    c.setAttribute('r', r.toFixed(2)); c.setAttribute('stroke-width', width.toFixed(2));
+    return c;
+  }
+  // track 1 is the outermost ring, like a real record
+  function renderBands() {
+    while (bandsG.firstChild) bandsG.removeChild(bandsG.firstChild);
+    var n = songs.length, step = (R_OUT - R_IN) / n;
+    songs.forEach(function (s, i) {
+      var outer = R_OUT - i * step;
+      var b = ring('band', outer - step / 2, step);
+      b.dataset.n = i + 1;
+      b.setAttribute('tabindex', 0);
+      b.setAttribute('role', 'button');
+      b.setAttribute('aria-label', 'Track ' + (i + 1) + ': ' + name(s));
+      b.addEventListener('focus', function () { light(i); });
+      b.addEventListener('blur', function () { light(-1); });
+      b.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(i); }
+      });
+      bandsG.appendChild(b);
+    });
+    // the smooth gap between two tracks, with a thin catch of light on its outer lip
+    for (var i = 1; i < n; i++) {
+      var r = R_OUT - i * step;
+      bandsG.appendChild(ring('gap', r, 3));
+      bandsG.appendChild(ring('edge', r + 2.2, 1));
+    }
+    active = -2; light(-1);
+  }
+  function light(i) {
+    if (i === active) return;
+    active = i;
+    var rings = bandsG.querySelectorAll('.band');
+    for (var k = 0; k < rings.length; k++) rings[k].classList.toggle('on', k === i);
+    cap.textContent = '';
+    if (i < 0) return;                           // nothing under the pointer: no caption
+    var s = songs[i];
+    var n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+    var t = document.createElement('b'); t.textContent = name(s);
+    cap.appendChild(n); cap.appendChild(t);
+    var c = words(s.note);
+    if (c) {
+      var w = document.createElement('span'); w.className = 'w';
+      w.textContent = c + (c === 1 ? ' word' : ' words');
+      cap.appendChild(w);
+    }
+  }
+  // which track is under this exact point: null = not on the visible record, -1 = on it but not on a track
+  function trackAt(px, py) {
+    if (px < cover.getBoundingClientRect().right) return null;      // that part is still in the sleeve
+    var r = disc.getBoundingClientRect();
+    var d = Math.hypot(px - (r.left + r.width / 2), py - (r.top + r.height / 2)) / (r.width / 2) * 500;
+    if (d > 500) return null;
+    if (d >= R_OUT || d <= R_IN) return -1;
+    return Math.min(songs.length - 1, Math.floor((R_OUT - d) / ((R_OUT - R_IN) / songs.length)));
+  }
+  var down = false;
+  disc.addEventListener('pointerdown', function (e) {
+    if (!open || e.button) return;
+    down = true;
+    try { disc.setPointerCapture(e.pointerId); } catch (err) {}
+    var t = trackAt(e.clientX, e.clientY);
+    light(t == null ? -1 : t);
+  });
+  disc.addEventListener('pointermove', function (e) {
+    if (!open) return;
+    var t = trackAt(e.clientX, e.clientY);
+    light(t == null ? -1 : t);
+  });
+  disc.addEventListener('pointerup', function (e) {
+    if (!down) return;
+    down = false;
+    var t = trackAt(e.clientX, e.clientY);
+    if (t == null) { light(-1); return; }        // let go off the record: nothing happens
+    if (t >= 0) go(t);                           // on a track: its notepad
+    else setOpen(false);                         // on the label or the rim: put the record away
+  });
+  disc.addEventListener('pointercancel', function () { down = false; light(-1); });
+  disc.addEventListener('pointerleave', function () { if (!down) light(-1); });
+  disc.addEventListener('dragstart', function (e) { e.preventDefault(); });
+
+  /* ---------- notepad (read-only) ---------- */
+  function go(i) { pushed = true; location.hash = '#/track/' + (i + 1); }
+  function leave() {
+    if (pushed) { pushed = false; history.back(); }
+    else { history.replaceState(null, '', location.pathname + location.search); route(); }
+  }
+  function fill(i) {
+    var s = songs[i];
+    num.textContent = 'Track ' + (i + 1);
+    title.textContent = name(s);
+    title.classList.toggle('blank', !s.title);
+    note.textContent = s.note.trim() ? s.note : 'No notes yet.';
+    note.classList.toggle('blank', !s.note.trim());
+  }
+  function showPad(i) {
+    current = i;
+    fill(i);
+    note.scrollTop = 0;
+    document.body.classList.add('pad');
+    stage.inert = true; tray.inert = true;
+    note.focus({ preventScroll: true });         // arrow keys scroll the notes; Tab reaches the back button
+  }
+  function hidePad() {
+    if (current < 0) return;
+    var n = current + 1; current = -1; pushed = false;
+    document.body.classList.remove('pad');
+    stage.inert = false; tray.inert = false;
+    var row = bandsG.querySelector('[data-n="' + n + '"]');
+    if (row) row.focus({ preventScroll: true });
+  }
+  function route() {
+    var m = /^#\/track\/(\d+)$/.exec(location.hash);
+    var i = m ? parseInt(m[1], 10) - 1 : -1;
+    if (i >= 0 && i < songs.length) {
+      if (!open) setOpen(true);
+      showPad(i);
+    } else {
+      hidePad();
+    }
+  }
+  window.addEventListener('hashchange', route);
+
+  back.addEventListener('click', leave);
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (current >= 0) leave();
+    else if (open) setOpen(false);
+  });
+
+  // the words for each track; the page only reads this file
+  fetch('tracks.json', { cache: 'no-cache' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (data) {
+      var list = data && Array.isArray(data.tracks) ? data.tracks : [];
+      for (var i = 0; i < TRACKS; i++) {
+        var t = list[i] || {};
+        songs[i] = { title: clean(t.title).trim(), note: clean(t.note) };
+      }
+      renderBands();
+      if (current >= 0) fill(current);
+    })
+    .catch(function () {});
+
+  /* ---------- album: tilt, flatten, record out ---------- */
   function aim(e) {
+    if (open) return;
     tx = Math.max(-1, Math.min(1, (e.clientX / window.innerWidth) * 2 - 1));
     ty = Math.max(-1, Math.min(1, (e.clientY / window.innerHeight) * 2 - 1));
     lastInput = performance.now();
@@ -61,20 +419,50 @@
   window.addEventListener('pointerdown', aim, { passive: true });
   document.addEventListener('pointerleave', function () { lastInput = 0; });
 
+  // record out: lie flat, slide the pair left and shrink it so both fit, with the caption underneath
+  function layout() {
+    var s = stage.style;
+    if (!open) { s.setProperty('--fit', 1); s.setProperty('--shift', '0px'); return; }
+    var w = stage.offsetWidth, vw = window.innerWidth, vh = window.innerHeight;
+    var fit = Math.min(1, (vw - 48) / (w * (1 + OUT)), (vh - 180) / w);
+    var group = w * fit * (1 + OUT);
+    s.setProperty('--fit', fit.toFixed(4));
+    s.setProperty('--shift', (-w * fit * OUT / 2).toFixed(1) + 'px');
+    tray.style.setProperty('--sx', ((vw - group) / 2).toFixed(1) + 'px');
+    tray.style.setProperty('--sw', group.toFixed(1) + 'px');
+    tray.style.setProperty('--sy', (vh / 2 + w * fit / 2 + 22).toFixed(1) + 'px');
+  }
+  function setOpen(on) {
+    open = on;
+    document.body.classList.toggle('open', open);
+    cover.setAttribute('aria-expanded', open);
+    disc.inert = !open;                          // tucked in the sleeve, its tracks are out of reach
+    if (open) { tx = 0; ty = 0; } else { lastInput = performance.now(); light(-1); }
+    layout();
+  }
+  cover.addEventListener('click', function () { setOpen(!open); });
+  window.addEventListener('resize', layout);
+
   function frame(now) {
     // nobody touching it for a moment: drift slowly on its own
-    if (!still && now - lastInput > 2500) {
+    if (!open && !still && now - lastInput > 2500) {
       tx = Math.sin(now / 2600) * 0.55;
       ty = Math.cos(now / 3400) * 0.4;
     }
-    x += (tx - x) * 0.08;
-    y += (ty - y) * 0.08;
-    cover.style.setProperty('--ry', (x * MAX).toFixed(2) + 'deg');
-    cover.style.setProperty('--rx', (-y * MAX).toFixed(2) + 'deg');
+    var k = open ? 0.14 : 0.08;                  // settle flat a little quicker than it drifts
+    x += (tx - x) * k;
+    y += (ty - y) * k;
+    if (open && Math.abs(x) < 0.001 && Math.abs(y) < 0.001) { x = 0; y = 0; }
+    sleeve.style.setProperty('--ry', (x * MAX).toFixed(2) + 'deg');
+    sleeve.style.setProperty('--rx', (-y * MAX).toFixed(2) + 'deg');
     cover.style.setProperty('--gx', (50 - x * 40).toFixed(1) + '%');
     cover.style.setProperty('--gy', (50 - y * 40).toFixed(1) + '%');
     requestAnimationFrame(frame);
   }
+
+  disc.inert = true;
+  renderBands();
+  route();                                       // a link straight to a track opens its notepad
   requestAnimationFrame(frame);
 })();
 </script>
