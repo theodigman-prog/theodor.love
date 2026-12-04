@@ -156,6 +156,8 @@
   #note.blank { color:rgba(64,96,133,.6); }
   #note:focus-visible { outline:none; }
 
+  .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+
   @media (prefers-reduced-motion: reduce) {
     #stage, #disc, #tray, #pad { transition-duration:.01s !important; transition-delay:0s !important; }
   }
@@ -230,6 +232,14 @@
     <div id="note" tabindex="0" aria-label="Notes for this track"></div>
   </div>
 </section>
+
+<nav class="sr" aria-label="Friends on .love">
+  <ul>
+    <li><a href="https://arsenii.love">arsenii.love</a></li>
+    <li><a href="https://olle.love">olle.love</a></li>
+    <li><a href="https://ilari.love">ilari.love</a></li>
+  </ul>
+</nav>
 
 <script>
 (function () {
